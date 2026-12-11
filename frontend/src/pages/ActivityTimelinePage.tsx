@@ -24,19 +24,29 @@ export function ActivityTimelinePage() {
             Chronological stream of agent executions, cross-agent events, and user audit actions.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {([
-            ['all', 'All Events'],
-            ['agent_execution', 'Agent Executions'],
-            ['agent_event', 'Agent Events'],
-            ['audit', 'Audit Actions'],
-          ] as const).map(([key, label]) => (
-            <Button key={key} size="sm" variant={kindFilter === key ? 'primary' : 'secondary'} onClick={() => setKindFilter(key)}>
-              {label}
-            </Button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap gap-1 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-navy-900/90 p-1">
+            {([
+              ['all', 'All Events', 'from-cyan-500 to-blue-500'],
+              ['agent_execution', 'Agent Executions', 'from-violet-500 to-fuchsia-500'],
+              ['agent_event', 'Agent Events', 'from-emerald-500 to-teal-500'],
+              ['audit', 'Audit Actions', 'from-amber-500 to-orange-500'],
+            ] as const).map(([key, label, grad]) => (
+              <button
+                key={key}
+                onClick={() => setKindFilter(key)}
+                className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-all duration-200 ${
+                  kindFilter === key
+                    ? `bg-gradient-to-r ${grad} text-white shadow-md scale-[1.02]`
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <Button size="sm" variant="secondary" onClick={() => refetch()} disabled={isFetching}>
-            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : 'group-hover:rotate-180 transition-transform duration-500'}`} />
           </Button>
         </div>
       </div>

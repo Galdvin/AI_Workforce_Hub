@@ -32,6 +32,7 @@ interface AppState {
 }
 
 const hasStorage = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
+const hasSession = typeof window !== 'undefined' && typeof window.sessionStorage !== 'undefined'
 
 const storedTheme = ((hasStorage ? window.localStorage.getItem('awh_theme') : null) as 'dark' | 'light') || 'dark'
 if (typeof document !== 'undefined') {
@@ -53,22 +54,28 @@ export const useAppStore = create<AppState>((set) => ({
   sidebarCollapsed: false,
   toasts: [],
   setAuth: (token, refreshToken, user) => {
-    localStorage.setItem('awh_token', token)
-    localStorage.setItem('awh_refresh', refreshToken)
-    localStorage.setItem('awh_user', JSON.stringify(user))
+    if (hasStorage) {
+      window.localStorage.setItem('awh_token', token)
+      window.localStorage.setItem('awh_refresh', refreshToken)
+      window.localStorage.setItem('awh_user', JSON.stringify(user))
+    }
     set({ token, refreshToken, user })
   },
   clearAuth: () => {
-    localStorage.removeItem('awh_token')
-    localStorage.removeItem('awh_refresh')
-    localStorage.removeItem('awh_user')
+    if (hasStorage) {
+      window.localStorage.removeItem('awh_token')
+      window.localStorage.removeItem('awh_refresh')
+      window.localStorage.removeItem('awh_user')
+    }
     set({ token: null, refreshToken: null, user: null })
   },
   toggleTheme: () =>
     set((s) => {
       const next = s.theme === 'dark' ? 'light' : 'dark'
-      localStorage.setItem('awh_theme', next)
-      document.documentElement.classList.toggle('dark', next === 'dark')
+      if (hasStorage) window.localStorage.setItem('awh_theme', next)
+      if (typeof document !== 'undefined') {
+        document.documentElement.classList.toggle('dark', next === 'dark')
+      }
       return { theme: next }
     }),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
@@ -81,4 +88,77 @@ export const useAppStore = create<AppState>((set) => ({
       return { toasts: [...s.toasts.slice(-4), { ...toast, id }] }
     }),
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+}))
+
+export interface CleaningDraftState {
+  uploadedInfo: any | null
+  selectedSheet: string
+  selectedColumns: string[]
+  domain: string
+  jobName: string
+  useAi: boolean
+  exportFormat: string
+  profileResult: any | null
+  activeJobId: string | null
+  setCleaningDraft: (patch: Partial<Omit<CleaningDraftState, 'setCleaningDraft' | 'resetCleaningDraft'>>) => void
+  resetCleaningDraft: () => void
+}
+
+const CLEANING_DRAFT_KEY = 'awh_cleaning_draft_v1'
+
+function loadSessionDraft(): Partial<CleaningDraftState> {
+  if (!hasSession) return {}
+  try {
+    const raw = window.sessionStorage.getItem(CLEANING_DRAFT_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
+
+function saveSessionDraft(state: CleaningDraftState) {
+  if (!hasSession) return
+  try {
+    const { setCleaningDraft: _a, resetCleaningDraft: _b, ...serializable } = state
+    window.sessionStorage.setItem(CLEANING_DRAFT_KEY, JSON.stringify(serializable))
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+const initialDraft = loadSessionDraft()
+
+export const useWorkspaceStore = create<CleaningDraftState>((set) => ({
+  uploadedInfo: initialDraft.uploadedInfo ?? null,
+  selectedSheet: initialDraft.selectedSheet ?? '',
+  selectedColumns: initialDraft.selectedColumns ?? [],
+  domain: initialDraft.domain ?? 'Hotel',
+  jobName: initialDraft.jobName ?? '',
+  useAi: initialDraft.useAi ?? true,
+  exportFormat: initialDraft.exportFormat ?? 'xlsx',
+  profileResult: initialDraft.profileResult ?? null,
+  activeJobId: initialDraft.activeJobId ?? null,
+  setCleaningDraft: (patch) =>
+    set((s) => {
+      const next = { ...s, ...patch }
+      saveSessionDraft(next)
+      return next
+    }),
+  resetCleaningDraft: () =>
+    set((s) => {
+      const next: CleaningDraftState = {
+        ...s,
+        uploadedInfo: null,
+        selectedSheet: '',
+        selectedColumns: [],
+        domain: 'Hotel',
+        jobName: '',
+        useAi: true,
+        exportFormat: 'xlsx',
+        profileResult: null,
+        activeJobId: null,
+      }
+      saveSessionDraft(next)
+      return next
+    }),
 }))

@@ -55,29 +55,31 @@ export function MainDashboard() {
   const k = data?.kpis || {}
 
   const kpiCards = [
-    { label: 'Active / Total Agents', value: `${k.active_agents ?? 0} / ${k.total_agents ?? 0}`, icon: Bot, accent: 'text-cyan-400' },
-    { label: 'Scrapers Healthy / Run', value: `${k.healthy_scrapers ?? 0} / ${k.running_scrapers ?? 0}`, icon: Radar, accent: 'text-emerald-400' },
-    { label: 'Failed / Warning Scrapers', value: `${k.failed_scrapers ?? 0} / ${k.warning_scrapers ?? 0}`, icon: AlertTriangle, accent: 'text-rose-400' },
-    { label: 'Processed / Corrected', value: `${(k.total_processed_records ?? 0).toLocaleString()} / ${(k.corrected_records ?? 0).toLocaleString()}`, icon: Sparkles, accent: 'text-blue-400' },
-    { label: 'Data Quality Score', value: `${k.overall_quality_score ?? 0}%`, icon: CheckCircle2, accent: 'text-emerald-400' },
-    { label: 'Open / Critical Incidents', value: `${k.open_incidents ?? 0} / ${k.critical_incidents ?? 0}`, icon: ShieldAlert, accent: 'text-amber-400' },
-    { label: 'Pending Review / Rejected', value: `${k.pending_review_records ?? 0} / ${k.rejected_records ?? 0}`, icon: Database, accent: 'text-amber-400' },
-    { label: 'Successful Recoveries', value: `${k.successful_recoveries ?? 0}`, icon: RefreshCw, accent: 'text-cyan-400' },
-    { label: 'AI Requests / Tokens', value: `${k.ai_requests ?? 0} / ${(k.ai_tokens ?? 0).toLocaleString()}`, icon: Cpu, accent: 'text-indigo-400' },
-    { label: 'Est. AI Cost (USD)', value: `$${(k.ai_estimated_cost_usd ?? 0).toFixed(4)}`, icon: Cpu, accent: 'text-cyan-400' },
+    { label: 'Active / Total Agents', value: `${k.active_agents ?? 0} / ${k.total_agents ?? 0}`, icon: Bot, badge: 'from-cyan-500 to-blue-600 shadow-cyan-500/25' },
+    { label: 'Scrapers Healthy / Run', value: `${k.healthy_scrapers ?? 0} / ${k.running_scrapers ?? 0}`, icon: Radar, badge: 'from-emerald-500 to-teal-600 shadow-emerald-500/25' },
+    { label: 'Failed / Warning Scrapers', value: `${k.failed_scrapers ?? 0} / ${k.warning_scrapers ?? 0}`, icon: AlertTriangle, badge: 'from-rose-500 to-pink-600 shadow-rose-500/25' },
+    { label: 'Processed / Corrected', value: `${(k.total_processed_records ?? 0).toLocaleString()} / ${(k.corrected_records ?? 0).toLocaleString()}`, icon: Sparkles, badge: 'from-violet-500 to-purple-600 shadow-violet-500/25' },
+    { label: 'Data Quality Score', value: `${k.overall_quality_score ?? 0}%`, icon: CheckCircle2, badge: 'from-emerald-500 to-green-600 shadow-emerald-500/25' },
+    { label: 'Open / Critical Incidents', value: `${k.open_incidents ?? 0} / ${k.critical_incidents ?? 0}`, icon: ShieldAlert, badge: 'from-amber-500 to-orange-600 shadow-amber-500/25' },
+    { label: 'Pending Review / Rejected', value: `${k.pending_review_records ?? 0} / ${k.rejected_records ?? 0}`, icon: Database, badge: 'from-orange-500 to-rose-500 shadow-orange-500/25' },
+    { label: 'Successful Recoveries', value: `${k.successful_recoveries ?? 0}`, icon: RefreshCw, badge: 'from-sky-500 to-cyan-600 shadow-sky-500/25' },
+    { label: 'AI Requests / Tokens', value: `${k.ai_requests ?? 0} / ${(k.ai_tokens ?? 0).toLocaleString()}`, icon: Cpu, badge: 'from-indigo-500 to-violet-600 shadow-indigo-500/25' },
+    { label: 'Est. AI Cost (USD)', value: `$${(k.ai_estimated_cost_usd ?? 0).toFixed(4)}`, icon: Cpu, badge: 'from-fuchsia-500 to-pink-600 shadow-fuchsia-500/25' },
   ]
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold tracking-tight">Operations Command Center</h1>
+          <h1 className="text-xl font-bold tracking-tight bg-gradient-to-r from-slate-900 via-blue-700 to-cyan-600 dark:from-white dark:via-cyan-200 dark:to-blue-400 bg-clip-text text-transparent">
+            Operations Command Center
+          </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Real-time metrics backed by SQL database records across Data Cleaning & Scraper Monitoring agents.
           </p>
         </div>
-        <Button variant="secondary" size="sm" onClick={() => refetch()} disabled={isFetching}>
-          <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />
+        <Button variant="primary" size="sm" onClick={() => refetch()} disabled={isFetching}>
+          <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : 'group-hover:rotate-180 transition-transform duration-500'}`} />
           Refresh Telemetry
         </Button>
       </div>
@@ -87,13 +89,15 @@ export function MainDashboard() {
         {kpiCards.map((c) => {
           const Icon = c.icon
           return (
-            <Card key={c.label} className="!p-0">
-              <div className="flex items-start justify-between">
+            <Card key={c.label} className="group !p-0 hover:-translate-y-0.5">
+              <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">{c.label}</p>
                   <p className="mt-1.5 text-lg font-bold tracking-tight">{c.value}</p>
                 </div>
-                <Icon className={`h-5 w-5 ${c.accent}`} />
+                <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${c.badge} text-white shadow-md transition-transform duration-200 group-hover:scale-110 group-hover:-rotate-6`}>
+                  <Icon className="h-4 w-4" />
+                </div>
               </div>
             </Card>
           )

@@ -82,18 +82,34 @@ class DictionaryEntryRequest(BaseModel):
     is_case_sensitive: bool = False
 
 
-async def _run_cleaning_job_bg(job_id: str, username: str, payload: dict[str, Any]) -> None:
-    db = SessionLocal()
-    try:
-        await agent_registry.execute_agent(
-            "agent-data-cleaning",
-            db,
-            trigger_mode=TriggerMode.API,
-            triggered_by=username,
-            payload={"job_id": job_id, **payload},
-        )
-    finally:
-        db.close()
+def _run_cleaning_job_thread(job_id: str, username: str, payload: dict[str, Any]) -> None:
+    import asyncio
+
+    async def _runner() -> None:
+        db = SessionLocal()
+        try:
+            await agent_registry.execute_agent(
+                "agent-data-cleaning",
+                db,
+                trigger_mode=TriggerMode.API,
+                triggered_by=username,
+                payload={"job_id": job_id, **payload},
+            )
+        finally:
+            db.close()
+
+    asyncio.run(_runner())
+
+
+def _run_cleaning_job_bg(job_id: str, username: str, payload: dict[str, Any]) -> None:
+    import threading
+
+    t = threading.Thread(
+        target=_run_cleaning_job_thread,
+        args=(job_id, username, payload),
+        daemon=True,
+    )
+    t.start()
 
 
 @router.post("/upload")

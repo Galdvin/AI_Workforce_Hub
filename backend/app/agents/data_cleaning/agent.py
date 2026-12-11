@@ -187,6 +187,9 @@ class DataCleaningAgent(BaseAgent):
                     active_rules.append(hr)
 
         original_rows = df.to_dict(orient="records")
+        job.total_records = len(original_rows)
+        db.commit()
+
         cleaned_rows: list[dict[str, Any]] = []
         rejected_rows: list[dict[str, Any]] = []
         review_rows_export: list[dict[str, Any]] = []
@@ -203,6 +206,15 @@ class DataCleaningAgent(BaseAgent):
 
         # 3. Clean + Validate record by record
         for row_idx, orig in enumerate(original_rows):
+            if row_idx > 0 and row_idx % 250 == 0:
+                current_status = db.query(CleaningJob.status).filter(CleaningJob.job_id == job.job_id).scalar()
+                if current_status == "Cancelled":
+                    job_stopped = True
+                    break
+                job.processed_records = row_idx
+                job.corrected_records = corrected_count
+                job.rejected_records = rejected_count
+                db.commit()
             cleaned: dict[str, Any] = {}
             row_changes: dict[str, list[str]] = {}
             semantic_candidates: list[tuple[str, str]] = []

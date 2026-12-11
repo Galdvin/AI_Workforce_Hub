@@ -119,11 +119,22 @@ export function ReviewQueuePage({ initialSection = 'reviews' }: { initialSection
             Govern uncertain AI/rule corrections, review fuzzy duplicate clusters, and maintain approved mappings.
           </p>
         </div>
-        <div className="flex gap-2">
-          {(['reviews', 'duplicates', 'dictionary'] as const).map((s) => (
-            <Button key={s} size="sm" variant={section === s ? 'primary' : 'secondary'} onClick={() => setSection(s)}>
-              {s === 'reviews' ? `Review Queue (${items.length})` : s === 'duplicates' ? 'Duplicate Groups' : 'Correction Dictionary'}
-            </Button>
+        <div className="flex gap-1.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-navy-900/90 p-1">
+          {([
+            ['reviews', `Review Queue (${items.length})`, 'from-amber-500 to-orange-500'],
+            ['duplicates', 'Duplicate Groups', 'from-pink-500 to-rose-500'],
+            ['dictionary', 'Correction Dictionary', 'from-violet-500 to-indigo-500'],
+          ] as const).map(([s, label, grad]) => (
+            <button
+              key={s}
+              onClick={() => setSection(s)}
+              className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ${section === s
+                  ? `bg-gradient-to-r ${grad} text-white shadow-md scale-[1.02]`
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800'
+                }`}
+            >
+              {label}
+            </button>
           ))}
         </div>
       </div>

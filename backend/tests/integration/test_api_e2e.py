@@ -201,3 +201,33 @@ def test_e2e_scraper_monitoring_incidents_and_pipeline(client: TestClient, admin
     assert client.get("/api/v1/scrapers/executions/all", headers=admin_headers).status_code == 200
     assert client.get("/api/v1/scrapers/recovery/all", headers=admin_headers).status_code == 200
     assert client.get("/api/v1/admin/webhooks", headers=admin_headers).status_code == 200
+
+
+def test_async_cleaning_job_nonblocking(client: TestClient, admin_headers: dict[str, str]):
+    import time
+
+    resp = client.post(
+        "/api/v1/cleaning/jobs",
+        json={
+            "job_name": "Async Background Clean",
+            "source_format": "json",
+            "domain": "General",
+            "use_ai": False,
+            "run_async": True,
+            "records": [{"hotel_name": "  Taj   Palace  ", "price": "$250.00"}],
+        },
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "Queued"
+    job_id = resp.json()["job_id"]
+
+    final_status = "Queued"
+    for _ in range(30):
+        poll = client.get(f"/api/v1/cleaning/jobs/{job_id}", headers=admin_headers)
+        assert poll.status_code == 200
+        final_status = poll.json()["status"]
+        if final_status == "Completed":
+            break
+        time.sleep(0.1)
+    assert final_status == "Completed"

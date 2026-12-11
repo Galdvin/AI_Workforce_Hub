@@ -1,10 +1,22 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { CheckCircle2, Download, FileBarChart2, FileSpreadsheet, Play, RotateCcw, Sparkles, Upload, XCircle } from 'lucide-react'
+import {
+  CheckCircle2,
+  Download,
+  FileBarChart2,
+  FileSpreadsheet,
+  Loader2,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+  Upload,
+  XCircle,
+} from 'lucide-react'
 import { Button, Card, EmptyState, StatusBadge } from '@/components/ui/Primitives'
 import { apiRequest, formatLocalTime } from '@/services/api'
-import { useAppStore } from '@/stores/appStore'
+import { useAppStore, useWorkspaceStore } from '@/stores/appStore'
 
 export type CleaningView = 'overview' | 'new' | 'profiling' | 'jobs' | 'quality'
 
@@ -12,21 +24,31 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
   const queryClient = useQueryClient()
   const pushToast = useAppStore((s) => s.pushToast)
 
-  const [uploadedInfo, setUploadedInfo] = useState<any>(null)
-  const [selectedSheet, setSelectedSheet] = useState<string>('')
-  const [selectedColumns, setSelectedColumns] = useState<string[]>([])
-  const [domain, setDomain] = useState('Hotel')
-  const [jobName, setJobName] = useState('')
-  const [useAi, setUseAi] = useState(true)
-  const [exportFormat, setExportFormat] = useState('xlsx')
-  const [profileResult, setProfileResult] = useState<any>(null)
-  const [activeJobId, setActiveJobId] = useState<string | null>(null)
+  const {
+    uploadedInfo,
+    selectedSheet,
+    selectedColumns,
+    domain,
+    jobName,
+    useAi,
+    exportFormat,
+    profileResult,
+    activeJobId,
+    setCleaningDraft,
+    resetCleaningDraft,
+  } = useWorkspaceStore()
+
   const [statusFilter, setStatusFilter] = useState<string>('')
   const [page, setPage] = useState(1)
 
   const { data: jobsData } = useQuery({
     queryKey: ['cleaning-jobs'],
     queryFn: () => apiRequest('/cleaning/jobs?page_size=50'),
+    refetchInterval: (query) => {
+      const items = (query.state.data as any)?.items || []
+      const anyRunning = items.some((j: any) => j.status === 'Queued' || j.status === 'Running')
+      return anyRunning ? 2000 : false
+    },
   })
 
   const jobs = jobsData?.items || []
@@ -35,8 +57,20 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
   const { data: jobDetail } = useQuery({
     queryKey: ['cleaning-job', effectiveJobId],
     queryFn: () => apiRequest(`/cleaning/jobs/${effectiveJobId}`),
-    enabled: !!effectiveJobId && (view === 'quality' || view === 'profiling' || view === 'overview'),
+    enabled: !!effectiveJobId,
+    refetchInterval: (query) => {
+      const st = (query.state.data as any)?.status
+      return st === 'Queued' || st === 'Running' ? 1500 : false
+    },
   })
+
+  // Refresh job list & dashboard once active background job finishes
+  useEffect(() => {
+    if (jobDetail?.status === 'Completed' || jobDetail?.status === 'Failed' || jobDetail?.status === 'StoppedByRule') {
+      queryClient.invalidateQueries({ queryKey: ['cleaning-jobs'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+    }
+  }, [jobDetail?.status, queryClient])
 
   const { data: resultsData } = useQuery({
     queryKey: ['cleaning-results', effectiveJobId, page, statusFilter],
@@ -44,13 +78,13 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
       apiRequest(
         `/cleaning/jobs/${effectiveJobId}/results?page=${page}&page_size=25${statusFilter ? `&status_filter=${statusFilter}` : ''}`,
       ),
-    enabled: !!effectiveJobId && view === 'quality',
+    enabled: !!effectiveJobId && view === 'quality' && jobDetail?.status !== 'Running' && jobDetail?.status !== 'Queued',
   })
 
   const { data: qualityData } = useQuery({
     queryKey: ['cleaning-quality', effectiveJobId],
     queryFn: () => apiRequest(`/cleaning/jobs/${effectiveJobId}/quality`),
-    enabled: !!effectiveJobId && view === 'quality',
+    enabled: !!effectiveJobId && view === 'quality' && jobDetail?.status !== 'Running' && jobDetail?.status !== 'Queued',
   })
 
   const uploadMutation = useMutation({
@@ -60,11 +94,14 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
       return apiRequest('/cleaning/upload', { method: 'POST', body: fd })
     },
     onSuccess: (res) => {
-      setUploadedInfo(res)
-      setSelectedSheet(res.sheets?.[0] || '')
-      setSelectedColumns(res.columns || [])
-      setJobName(`Clean_${res.original_name}`)
-      setProfileResult(null)
+      setCleaningDraft({
+        uploadedInfo: res,
+        selectedSheet: res.sheets?.[0] || '',
+        selectedColumns: res.columns || [],
+        jobName: `Clean_${res.original_name}`,
+        profileResult: null,
+        activeJobId: null,
+      })
       pushToast({ title: 'Dataset uploaded', description: `${res.original_name} ready`, variant: 'success' })
     },
     onError: (err: any) => pushToast({ title: 'Upload failed', description: err.message, variant: 'error' }),
@@ -82,7 +119,7 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
         }),
       }),
     onSuccess: (res) => {
-      setProfileResult(res)
+      setCleaningDraft({ profileResult: res })
       pushToast({ title: 'Data profiling complete', variant: 'success' })
     },
     onError: (err: any) => pushToast({ title: 'Profiling failed', description: err.message, variant: 'error' }),
@@ -101,19 +138,19 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
           selected_columns: selectedColumns,
           use_ai: useAi,
           export_format: exportFormat,
+          run_async: true,
         }),
       }),
     onSuccess: (res) => {
-      setActiveJobId(res.job_id)
+      setCleaningDraft({ activeJobId: res.job_id })
       queryClient.invalidateQueries({ queryKey: ['cleaning-jobs'] })
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
       pushToast({
-        title: 'Cleaning job completed',
-        description: `Final Quality Score: ${res.summary?.final_quality_score ?? 0}%`,
-        variant: 'success',
+        title: 'Cleaning job started in background',
+        description: 'You can switch tabs freely — progress is preserved.',
+        variant: 'info',
       })
     },
-    onError: (err: any) => pushToast({ title: 'Cleaning failed', description: err.message, variant: 'error' }),
+    onError: (err: any) => pushToast({ title: 'Cleaning failed to start', description: err.message, variant: 'error' }),
   })
 
   const jobActionMut = useMutation({
@@ -121,6 +158,7 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
       apiRequest(`/cleaning/jobs/${id}/${op}`, { method: 'POST' }),
     onSuccess: (_res, vars) => {
       queryClient.invalidateQueries({ queryKey: ['cleaning-jobs'] })
+      queryClient.invalidateQueries({ queryKey: ['cleaning-job', vars.id] })
       pushToast({ title: `Job ${vars.op} executed`, variant: 'success' })
     },
     onError: (err: any) => pushToast({ title: 'Action failed', description: err.message, variant: 'error' }),
@@ -153,6 +191,12 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
 
   const selectedJob = jobDetail || jobs.find((j: any) => j.job_id === effectiveJobId)
   const activeProfile = profileResult || jobDetail?.profiling
+  const isActiveJobRunning =
+    !!activeJobId && (selectedJob?.status === 'Queued' || selectedJob?.status === 'Running')
+  const progressPct =
+    selectedJob?.total_records > 0
+      ? Math.min(100, Math.round(((selectedJob?.processed_records || 0) / selectedJob.total_records) * 100))
+      : 0
 
   if (view === 'overview') {
     const totalProcessed = jobs.reduce((acc: number, j: any) => acc + (j.processed_records || 0), 0)
@@ -217,12 +261,58 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
   if (view === 'new') {
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="text-xl font-bold">New Cleaning Job</h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Upload Excel, CSV, TSV, TXT, JSON, or XML files, choose worksheets/columns, and execute cleaning.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold">New Cleaning Job</h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Upload Excel, CSV, TSV, TXT, JSON, or XML files, choose worksheets/columns, and execute cleaning. State persists across tab switches.
+            </p>
+          </div>
+          {uploadedInfo && (
+            <Button size="sm" variant="secondary" onClick={resetCleaningDraft} disabled={isActiveJobRunning}>
+              <Trash2 className="h-3.5 w-3.5" /> Clear Draft
+            </Button>
+          )}
         </div>
+
+        {activeJobId && selectedJob && (
+          <Card className="!p-0 border-cyan-500/30">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-xs font-semibold">
+                  {isActiveJobRunning && <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />}
+                  <span>Job: {selectedJob.job_name}</span>
+                  <StatusBadge status={selectedJob.status} />
+                </div>
+                <div className="text-xs text-slate-400">
+                  Processed {(selectedJob.processed_records || 0).toLocaleString()}
+                  {selectedJob.total_records ? ` / ${selectedJob.total_records.toLocaleString()}` : ''} records
+                  {selectedJob.final_quality_score != null ? ` • Final Quality: ${selectedJob.final_quality_score}%` : ''}
+                </div>
+              </div>
+              <div className="flex gap-2">
+                {isActiveJobRunning && (
+                  <Button size="sm" variant="danger" onClick={() => jobActionMut.mutate({ id: activeJobId, op: 'cancel' })}>
+                    <XCircle className="h-3.5 w-3.5" /> Cancel
+                  </Button>
+                )}
+                {selectedJob.status === 'Completed' && (
+                  <Link to="/cleaning/quality">
+                    <Button size="sm" variant="success">View Quality & Results</Button>
+                  </Link>
+                )}
+              </div>
+            </div>
+            {isActiveJobRunning && (
+              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-navy-800">
+                <div
+                  className="h-full bg-gradient-to-r from-blue-500 to-cyan-400 transition-all duration-300"
+                  style={{ width: `${Math.max(progressPct, 5)}%` }}
+                />
+              </div>
+            )}
+          </Card>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <Card title="1. Upload Dataset" subtitle="Drag & drop or browse local files" className="lg:col-span-1">
@@ -255,7 +345,7 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
                     <label className="block font-medium mb-1">Excel Worksheet</label>
                     <select
                       value={selectedSheet}
-                      onChange={(e) => setSelectedSheet(e.target.value)}
+                      onChange={(e) => setCleaningDraft({ selectedSheet: e.target.value })}
                       className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
                     >
                       {uploadedInfo.sheets.map((s: string) => <option key={s} value={s} className="bg-navy-900">{s}</option>)}
@@ -271,7 +361,11 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
                           type="checkbox"
                           checked={selectedColumns.includes(c)}
                           onChange={(e) =>
-                            setSelectedColumns((prev) => (e.target.checked ? [...prev, c] : prev.filter((x) => x !== c)))
+                            setCleaningDraft({
+                              selectedColumns: e.target.checked
+                                ? [...selectedColumns, c]
+                                : selectedColumns.filter((x) => x !== c),
+                            })
                           }
                         />
                         <span className="truncate">{c}</span>
@@ -291,18 +385,18 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div>
                     <label className="block font-medium mb-1">Job Name</label>
-                    <input value={jobName} onChange={(e) => setJobName(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-transparent px-2.5 py-1.5" />
+                    <input value={jobName} onChange={(e) => setCleaningDraft({ jobName: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-transparent px-2.5 py-1.5" />
                   </div>
                   <div>
                     <label className="block font-medium mb-1">Domain Template</label>
-                    <select value={domain} onChange={(e) => setDomain(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-transparent px-2.5 py-1.5">
+                    <select value={domain} onChange={(e) => setCleaningDraft({ domain: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-transparent px-2.5 py-1.5">
                       <option value="Hotel" className="bg-navy-900">Hotel & OTA Travel</option>
                       <option value="General" className="bg-navy-900">General Business</option>
                     </select>
                   </div>
                   <div>
                     <label className="block font-medium mb-1">Export Format</label>
-                    <select value={exportFormat} onChange={(e) => setExportFormat(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-transparent px-2.5 py-1.5">
+                    <select value={exportFormat} onChange={(e) => setCleaningDraft({ exportFormat: e.target.value })} className="w-full rounded-lg border border-slate-700 bg-transparent px-2.5 py-1.5">
                       <option value="xlsx" className="bg-navy-900">Excel (.xlsx)</option>
                       <option value="csv" className="bg-navy-900">CSV (.csv)</option>
                       <option value="tsv" className="bg-navy-900">TSV (.tsv)</option>
@@ -311,17 +405,18 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
                   </div>
                   <div className="flex items-end pb-1.5">
                     <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} />
+                      <input type="checkbox" checked={useAi} onChange={(e) => setCleaningDraft({ useAi: e.target.checked })} />
                       <span>Use AI for semantic text</span>
                     </label>
                   </div>
                 </div>
                 <div className="flex gap-2">
                   <Button size="sm" variant="secondary" onClick={() => profileMutation.mutate()} disabled={profileMutation.isPending}>
-                    Profile First
+                    {profileMutation.isPending ? 'Profiling...' : 'Profile First'}
                   </Button>
-                  <Button size="sm" onClick={() => runJobMutation.mutate()} disabled={runJobMutation.isPending}>
-                    <Play className="h-3.5 w-3.5" /> {runJobMutation.isPending ? 'Processing...' : 'Execute Cleaning Job'}
+                  <Button size="sm" onClick={() => runJobMutation.mutate()} disabled={runJobMutation.isPending || isActiveJobRunning}>
+                    <Play className="h-3.5 w-3.5" />
+                    {isActiveJobRunning ? 'Processing in Background...' : runJobMutation.isPending ? 'Starting...' : 'Execute Cleaning Job'}
                   </Button>
                 </div>
                 {uploadedInfo.preview_rows?.length > 0 && (
@@ -350,7 +445,7 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
           </div>
           <select
             value={effectiveJobId || ''}
-            onChange={(e) => setActiveJobId(e.target.value)}
+            onChange={(e) => setCleaningDraft({ activeJobId: e.target.value })}
             className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-navy-900 px-3 py-1.5 text-xs"
           >
             <option value="">Select Job Profile...</option>
@@ -362,7 +457,7 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
           <EmptyState
             icon={<FileBarChart2 className="h-9 w-9" />}
             title="No profiling data selected"
-            description="Run a cleaning job or profile a dataset in New Cleaning Job to inspect detailed column telemetry."
+            description="Run a cleaning job or click Profile First in New Cleaning Job to inspect detailed column telemetry."
           />
         ) : (
           <div className="space-y-6">
@@ -424,7 +519,7 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
       <div className="space-y-6">
         <div>
           <h1 className="text-xl font-bold">Processing Jobs</h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">History and live execution status of all data cleaning jobs.</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Live progress and execution history of all data cleaning jobs.</p>
         </div>
         <Card title={`Cleaning Jobs (${jobs.length})`}>
           <div className="overflow-x-auto">
@@ -433,7 +528,7 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
                 <tr>
                   <th className="py-2 pr-3">Job Name</th>
                   <th className="py-2 pr-3">Status</th>
-                  <th className="py-2 pr-3">Records</th>
+                  <th className="py-2 pr-3">Processed / Total</th>
                   <th className="py-2 pr-3">Corrected</th>
                   <th className="py-2 pr-3">Rejected</th>
                   <th className="py-2 pr-3">Quality (Orig → Final)</th>
@@ -444,9 +539,17 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                 {jobs.map((j: any) => (
                   <tr key={j.job_id}>
-                    <td className="py-2.5 pr-3 font-medium">{j.job_name}</td>
+                    <td className="py-2.5 pr-3 font-medium">
+                      <Link
+                        to="/cleaning/quality"
+                        onClick={() => setCleaningDraft({ activeJobId: j.job_id })}
+                        className="hover:text-cyan-400"
+                      >
+                        {j.job_name}
+                      </Link>
+                    </td>
                     <td className="py-2.5 pr-3"><StatusBadge status={j.status} /></td>
-                    <td className="py-2.5 pr-3">{j.processed_records}</td>
+                    <td className="py-2.5 pr-3">{j.processed_records} / {j.total_records || '—'}</td>
                     <td className="py-2.5 pr-3 text-cyan-400">{j.corrected_records}</td>
                     <td className="py-2.5 pr-3 text-rose-400">{j.rejected_records}</td>
                     <td className="py-2.5 pr-3">{j.original_quality_score ?? 0}% → <strong>{j.final_quality_score ?? 0}%</strong></td>
@@ -479,7 +582,7 @@ export function DataCleaningDashboard({ view = 'overview' }: { view?: CleaningVi
         </div>
         <select
           value={effectiveJobId || ''}
-          onChange={(e) => { setActiveJobId(e.target.value); setPage(1) }}
+          onChange={(e) => { setCleaningDraft({ activeJobId: e.target.value }); setPage(1) }}
           className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-navy-900 px-3 py-1.5 text-xs"
         >
           <option value="">Select Job...</option>
