@@ -1,0 +1,7 @@
+hotel_name,description,address,city,country,latitude,longitude,star_rating,price,price_status,check_in,check_out,email,website
+"  Grand   Palace Hotel &amp; Spa  ","<p>Luxury beachfront resort in   Mumbai!!!</p>","12 Marine Drive,   Colaba","Mumbai","India",18.9220,72.8347,5 Star,"$1,250.50",Available,2026-12-20,2026-12-23,reservations@grandpalace.example,https://grandpalace.example
+"Grand Palace Hotel & Spa","Luxury beachfront resort in Mumbai!","12 Marine Drive Colaba","Mumbai","India",18.9221,72.8348,5 Star,"$1,250.50",Available,2026-12-20,2026-12-23,reservations@grandpalace.example,https://grandpalace.example
+"CafÃ© Royal Boutique","Hôtel charmant au cœur de Paris avec vue sur la Seine.","44 Rue de Rivoli","Paris","France",48.8566,2.3522,4 Star,"€320.00",Available,2026-12-25,2026-12-22,contact@caferoyal.example,http://caferoyal.example
+"=CMD|' /C calc'!A0","N/A","Unknown","Dubai","UAE",95.0000,55.2708,7 Star,-45.00,Available,2026-12-15,2026-12-18,bad-email,not-a-url
+"","Missing hotel name test","100 Ocean Blvd","Miami","USA",25.7617,-80.1918,3 Star,199.00,Extraction Failed,2026-12-20,2026-12-21,info@ocean.example,https://ocean.example
+"Taj Lakefront Inn","Peaceful lakeside stay with modern amenities.","Fateh Sagar Road","Udaipur","India",24.5854,73.7125,4 Star,"₹8,500",Available,2026-12-28,2026-12-30,stay@tajlake.example,https://tajlake.example

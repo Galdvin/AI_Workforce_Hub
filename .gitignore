@@ -1,0 +1,74 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+.env
+.env.*
+!.env.example
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Storage, Logs, Backups, Local DBs
+logs/*
+!logs/.gitkeep
+storage/uploads/*
+!storage/uploads/.gitkeep
+storage/exports/*
+!storage/exports/.gitkeep
+storage/snapshots/*
+!storage/snapshots/.gitkeep
+storage/.dev_secret_key
+*.db
+*.sqlite
+*.sqlite3
+*.bak
+*.trn
+*.mdf
+*.ldf
+
+# Credentials & Secrets
+*.pem
+*.key
+*.pfx
+*.p12
+secrets/
+credentials.json
+
+# Local AI Models
+models/
+*.gguf
+*.bin
+*.safetensors
+
+# Executables & OS / IDE
+*.exe
+*.dll
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+playwright-report/
+test-results/

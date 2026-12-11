@@ -1,0 +1,43 @@
+{
+  "name": "03 - Scraper-to-Cleaning Pipeline",
+  "nodes": [
+    {
+      "parameters": { "httpMethod": "POST", "path": "ai-workforce-hub", "responseMode": "onReceived" },
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "conditions": { "string": [{ "value1": "={{$json.event_type}}", "value2": "data.ready" }] }
+      },
+      "name": "Validate data.ready Event",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.AWH_BASE_URL || 'http://localhost:8000'}}/api/v1/webhooks/file-arrived",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Webhook-Secret", "value": "={{$env.N8N_WEBHOOK_SECRET}}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"file_path\": $json.payload.file_path, \"output_format\": $json.payload.output_format || 'csv', \"idempotency_key\": $json.idempotency_key}"
+      },
+      "name": "Start Cleaning Job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [680, 260],
+      "retryOnFail": true,
+      "maxTries": 3
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": { "main": [[{ "node": "Validate data.ready Event", "type": "main", "index": 0 }]] },
+    "Validate data.ready Event": { "main": [[{ "node": "Start Cleaning Job", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

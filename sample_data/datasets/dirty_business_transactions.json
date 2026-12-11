@@ -1,0 +1,20 @@
+[
+  {
+    "transaction_id": "TXN-1001",
+    "vendor_name": "  Acme   Cloud Services  ",
+    "category": "Infrastructure",
+    "amount": "$1,499.99",
+    "transaction_date": "2026-11-15",
+    "contact_email": "billing@acme.example",
+    "notes": "<b>Annual</b> renewal   for compute cluster!!!"
+  },
+  {
+    "transaction_id": "TXN-1002",
+    "vendor_name": "N/A",
+    "category": "Travel",
+    "amount": "-50.00",
+    "transaction_date": "2026-11-18",
+    "contact_email": "invalid_email",
+    "notes": "Refund pending verification"
+  }
+]

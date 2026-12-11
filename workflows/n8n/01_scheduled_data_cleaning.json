@@ -1,0 +1,47 @@
+{
+  "name": "01 - Scheduled Data Cleaning",
+  "nodes": [
+    {
+      "parameters": { "rule": { "interval": [{ "field": "hours", "hoursInterval": 6 }] } },
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.AWH_BASE_URL || 'http://localhost:8000'}}/api/v1/cleaning/jobs",
+        "authentication": "genericCredentialType",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "Authorization", "value": "=Bearer {{$env.AWH_API_TOKEN}}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"job_name\": \"n8n_Scheduled_Clean\", \"domain\": \"Hotel\", \"source_format\": \"csv\", \"run_async\": true}"
+      },
+      "name": "Start Cleaning Job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [440, 300],
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.AWH_BASE_URL || 'http://localhost:8000'}}/api/v1/cleaning/jobs/{{$json.job_id}}",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "Authorization", "value": "=Bearer {{$env.AWH_API_TOKEN}}" }] }
+      },
+      "name": "Check Job Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [680, 300]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": { "main": [[{ "node": "Start Cleaning Job", "type": "main", "index": 0 }]] },
+    "Start Cleaning Job": { "main": [[{ "node": "Check Job Status", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

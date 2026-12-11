@@ -1,0 +1,33 @@
+{
+  "name": "06 - File Arrival Processing",
+  "nodes": [
+    {
+      "parameters": { "path": "./storage/uploads", "triggerOn": "create" },
+      "name": "Local File Trigger",
+      "type": "n8n-nodes-base.localFileTrigger",
+      "typeVersion": 1,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.AWH_BASE_URL || 'http://localhost:8000'}}/api/v1/webhooks/file-arrived",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-Webhook-Secret", "value": "={{$env.N8N_WEBHOOK_SECRET}}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"file_path\": $json.path, \"output_format\": \"csv\"}"
+      },
+      "name": "Trigger Cleaning Job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [460, 300],
+      "retryOnFail": true,
+      "maxTries": 3
+    }
+  ],
+  "connections": {
+    "Local File Trigger": { "main": [[{ "node": "Trigger Cleaning Job", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

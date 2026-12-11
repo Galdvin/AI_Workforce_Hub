@@ -1,0 +1,737 @@
+-- ============================================================================
+-- AI Workforce Hub - Microsoft SQL Server Initial Schema
+-- Database: AIWorkforceHub
+-- Timestamps: UTC (DATETIME2)
+-- ============================================================================
+
+IF DB_ID(N'AIWorkforceHub') IS NULL
+BEGIN
+    CREATE DATABASE [AIWorkforceHub];
+END
+GO
+
+USE [AIWorkforceHub];
+GO
+
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+GO
+
+-- 1. CORE & RBAC TABLES
+CREATE TABLE dbo.Users (
+    UserId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_Users PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    Username NVARCHAR(100) NOT NULL CONSTRAINT UQ_Users_Username UNIQUE,
+    Email NVARCHAR(255) NOT NULL CONSTRAINT UQ_Users_Email UNIQUE,
+    FullName NVARCHAR(200) NOT NULL,
+    PasswordHash NVARCHAR(512) NOT NULL,
+    IsActive BIT NOT NULL CONSTRAINT DF_Users_IsActive DEFAULT 1,
+    IsLocked BIT NOT NULL CONSTRAINT DF_Users_IsLocked DEFAULT 0,
+    FailedLoginCount INT NOT NULL CONSTRAINT DF_Users_FailedLoginCount DEFAULT 0,
+    LastLoginAt DATETIME2 NULL,
+    RowVersion INT NOT NULL CONSTRAINT DF_Users_RowVersion DEFAULT 1,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_Users_CreatedAt DEFAULT SYSUTCDATETIME(),
+    UpdatedAt DATETIME2 NOT NULL CONSTRAINT DF_Users_UpdatedAt DEFAULT SYSUTCDATETIME()
+);
+
+CREATE TABLE dbo.Roles (
+    RoleId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_Roles PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    RoleName NVARCHAR(100) NOT NULL CONSTRAINT UQ_Roles_RoleName UNIQUE,
+    Description NVARCHAR(500) NULL,
+    IsSystem BIT NOT NULL CONSTRAINT DF_Roles_IsSystem DEFAULT 1,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_Roles_CreatedAt DEFAULT SYSUTCDATETIME()
+);
+
+CREATE TABLE dbo.Permissions (
+    PermissionId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_Permissions PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    PermissionCode NVARCHAR(120) NOT NULL CONSTRAINT UQ_Permissions_Code UNIQUE,
+    Module NVARCHAR(80) NOT NULL,
+    Description NVARCHAR(300) NULL
+);
+
+CREATE TABLE dbo.UserRoles (
+    UserId UNIQUEIDENTIFIER NOT NULL,
+    RoleId UNIQUEIDENTIFIER NOT NULL,
+    AssignedAt DATETIME2 NOT NULL CONSTRAINT DF_UserRoles_AssignedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT PK_UserRoles PRIMARY KEY (UserId, RoleId),
+    CONSTRAINT FK_UserRoles_Users FOREIGN KEY (UserId) REFERENCES dbo.Users(UserId) ON DELETE CASCADE,
+    CONSTRAINT FK_UserRoles_Roles FOREIGN KEY (RoleId) REFERENCES dbo.Roles(RoleId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.RolePermissions (
+    RoleId UNIQUEIDENTIFIER NOT NULL,
+    PermissionId UNIQUEIDENTIFIER NOT NULL,
+    CONSTRAINT PK_RolePermissions PRIMARY KEY (RoleId, PermissionId),
+    CONSTRAINT FK_RolePermissions_Roles FOREIGN KEY (RoleId) REFERENCES dbo.Roles(RoleId) ON DELETE CASCADE,
+    CONSTRAINT FK_RolePermissions_Permissions FOREIGN KEY (PermissionId) REFERENCES dbo.Permissions(PermissionId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.AgentMaster (
+    AgentId NVARCHAR(80) NOT NULL CONSTRAINT PK_AgentMaster PRIMARY KEY,
+    AgentName NVARCHAR(150) NOT NULL,
+    AgentType NVARCHAR(80) NOT NULL,
+    Description NVARCHAR(1000) NULL,
+    Version NVARCHAR(40) NOT NULL,
+    InputSchemaJson NVARCHAR(MAX) NULL,
+    OutputSchemaJson NVARCHAR(MAX) NULL,
+    HealthStatus NVARCHAR(40) NOT NULL CONSTRAINT DF_AgentMaster_Health DEFAULT 'Healthy',
+    ExecutionStatus NVARCHAR(40) NOT NULL CONSTRAINT DF_AgentMaster_Status DEFAULT 'Idle',
+    IsEnabled BIT NOT NULL CONSTRAINT DF_AgentMaster_IsEnabled DEFAULT 1,
+    ExecutionPermissionsJson NVARCHAR(MAX) NULL,
+    RetryConfigJson NVARCHAR(MAX) NULL,
+    LastHeartbeatAt DATETIME2 NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_AgentMaster_CreatedAt DEFAULT SYSUTCDATETIME(),
+    UpdatedAt DATETIME2 NOT NULL CONSTRAINT DF_AgentMaster_UpdatedAt DEFAULT SYSUTCDATETIME()
+);
+
+CREATE TABLE dbo.AgentConfigurations (
+    ConfigId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_AgentConfigurations PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    AgentId NVARCHAR(80) NOT NULL,
+    ConfigKey NVARCHAR(150) NOT NULL,
+    ConfigValueJson NVARCHAR(MAX) NOT NULL,
+    Version INT NOT NULL CONSTRAINT DF_AgentConfigs_Version DEFAULT 1,
+    UpdatedBy NVARCHAR(100) NULL,
+    UpdatedAt DATETIME2 NOT NULL CONSTRAINT DF_AgentConfigs_UpdatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT UQ_AgentConfigs_Key UNIQUE (AgentId, ConfigKey),
+    CONSTRAINT FK_AgentConfigs_Agent FOREIGN KEY (AgentId) REFERENCES dbo.AgentMaster(AgentId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.AgentExecutions (
+    ExecutionId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_AgentExecutions PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    AgentId NVARCHAR(80) NOT NULL,
+    TriggerMode NVARCHAR(50) NOT NULL,
+    TriggeredBy NVARCHAR(120) NULL,
+    CorrelationId NVARCHAR(100) NOT NULL,
+    Status NVARCHAR(40) NOT NULL,
+    InputPayloadJson NVARCHAR(MAX) NULL,
+    OutputSummaryJson NVARCHAR(MAX) NULL,
+    ErrorMessage NVARCHAR(MAX) NULL,
+    CpuPercent FLOAT NULL,
+    MemoryMb FLOAT NULL,
+    AiRequestsCount INT NOT NULL CONSTRAINT DF_AgentExec_AiReq DEFAULT 0,
+    AiTokensUsed INT NOT NULL CONSTRAINT DF_AgentExec_AiTok DEFAULT 0,
+    AiEstimatedCostUsd DECIMAL(12,6) NOT NULL CONSTRAINT DF_AgentExec_AiCost DEFAULT 0,
+    StartedAt DATETIME2 NOT NULL CONSTRAINT DF_AgentExec_StartedAt DEFAULT SYSUTCDATETIME(),
+    CompletedAt DATETIME2 NULL,
+    DurationMs INT NULL,
+    CONSTRAINT FK_AgentExec_Agent FOREIGN KEY (AgentId) REFERENCES dbo.AgentMaster(AgentId)
+);
+CREATE INDEX IX_AgentExecutions_Agent_Started ON dbo.AgentExecutions(AgentId, StartedAt DESC);
+
+CREATE TABLE dbo.AgentEvents (
+    EventId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_AgentEvents PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    SourceAgentId NVARCHAR(80) NOT NULL,
+    TargetAgentId NVARCHAR(80) NULL,
+    EventType NVARCHAR(100) NOT NULL,
+    IdempotencyKey NVARCHAR(160) NOT NULL CONSTRAINT UQ_AgentEvents_Idem UNIQUE,
+    PayloadJson NVARCHAR(MAX) NOT NULL,
+    Status NVARCHAR(40) NOT NULL CONSTRAINT DF_AgentEvents_Status DEFAULT 'Pending',
+    ProcessedAt DATETIME2 NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_AgentEvents_CreatedAt DEFAULT SYSUTCDATETIME()
+);
+CREATE INDEX IX_AgentEvents_Status ON dbo.AgentEvents(Status, CreatedAt);
+
+CREATE TABLE dbo.ScheduledJobs (
+    ScheduleId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ScheduledJobs PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    JobName NVARCHAR(150) NOT NULL,
+    AgentId NVARCHAR(80) NOT NULL,
+    OwnerEngine NVARCHAR(40) NOT NULL CONSTRAINT DF_ScheduledJobs_Owner DEFAULT 'backend',
+    CronExpression NVARCHAR(100) NULL,
+    IntervalSeconds INT NULL,
+    PayloadJson NVARCHAR(MAX) NULL,
+    IsActive BIT NOT NULL CONSTRAINT DF_ScheduledJobs_Active DEFAULT 1,
+    LastRunAt DATETIME2 NULL,
+    NextRunAt DATETIME2 NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_ScheduledJobs_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_ScheduledJobs_Agent FOREIGN KEY (AgentId) REFERENCES dbo.AgentMaster(AgentId)
+);
+
+CREATE TABLE dbo.SystemSettings (
+    SettingKey NVARCHAR(150) NOT NULL CONSTRAINT PK_SystemSettings PRIMARY KEY,
+    SettingValue NVARCHAR(MAX) NOT NULL,
+    Category NVARCHAR(80) NOT NULL,
+    Description NVARCHAR(500) NULL,
+    IsSecret BIT NOT NULL CONSTRAINT DF_SystemSettings_IsSecret DEFAULT 0,
+    UpdatedBy NVARCHAR(100) NULL,
+    UpdatedAt DATETIME2 NOT NULL CONSTRAINT DF_SystemSettings_UpdatedAt DEFAULT SYSUTCDATETIME()
+);
+
+-- 2. DATA CLEANING & VALIDATION TABLES
+CREATE TABLE dbo.DataSourceMaster (
+    DataSourceId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_DataSourceMaster PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    SourceName NVARCHAR(150) NOT NULL CONSTRAINT UQ_DataSource_Name UNIQUE,
+    SourceType NVARCHAR(50) NOT NULL,
+    Description NVARCHAR(500) NULL,
+    IsReadOnly BIT NOT NULL CONSTRAINT DF_DataSource_ReadOnly DEFAULT 1,
+    IsActive BIT NOT NULL CONSTRAINT DF_DataSource_Active DEFAULT 1,
+    CreatedBy NVARCHAR(100) NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_DataSource_CreatedAt DEFAULT SYSUTCDATETIME(),
+    UpdatedAt DATETIME2 NOT NULL CONSTRAINT DF_DataSource_UpdatedAt DEFAULT SYSUTCDATETIME()
+);
+
+CREATE TABLE dbo.DataSourceConfigurations (
+    ConfigId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_DataSourceConfigurations PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    DataSourceId UNIQUEIDENTIFIER NOT NULL,
+    ConnectionConfigEncrypted NVARCHAR(MAX) NOT NULL,
+    TimeoutSeconds INT NOT NULL CONSTRAINT DF_DSConfig_Timeout DEFAULT 30,
+    RetryCount INT NOT NULL CONSTRAINT DF_DSConfig_Retries DEFAULT 3,
+    ColumnMappingJson NVARCHAR(MAX) NULL,
+    UpdatedAt DATETIME2 NOT NULL CONSTRAINT DF_DSConfig_UpdatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_DSConfig_Master FOREIGN KEY (DataSourceId) REFERENCES dbo.DataSourceMaster(DataSourceId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.CleaningTemplates (
+    TemplateId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_CleaningTemplates PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    TemplateName NVARCHAR(150) NOT NULL CONSTRAINT UQ_CleaningTemplates_Name UNIQUE,
+    Domain NVARCHAR(80) NOT NULL,
+    Description NVARCHAR(500) NULL,
+    ConfigJson NVARCHAR(MAX) NOT NULL,
+    Version INT NOT NULL CONSTRAINT DF_CleaningTemplates_Version DEFAULT 1,
+    IsBuiltIn BIT NOT NULL CONSTRAINT DF_CleaningTemplates_BuiltIn DEFAULT 0,
+    IsActive BIT NOT NULL CONSTRAINT DF_CleaningTemplates_Active DEFAULT 1,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_CleaningTemplates_CreatedAt DEFAULT SYSUTCDATETIME()
+);
+
+CREATE TABLE dbo.CleaningJobs (
+    JobId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_CleaningJobs PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    ExecutionId UNIQUEIDENTIFIER NULL,
+    JobName NVARCHAR(200) NOT NULL,
+    DataSourceId UNIQUEIDENTIFIER NULL,
+    TemplateId UNIQUEIDENTIFIER NULL,
+    SourceFileName NVARCHAR(300) NULL,
+    SourceFilePath NVARCHAR(600) NULL,
+    SourceFormat NVARCHAR(30) NOT NULL,
+    Status NVARCHAR(40) NOT NULL,
+    TotalRecords INT NOT NULL CONSTRAINT DF_CleaningJobs_Total DEFAULT 0,
+    ProcessedRecords INT NOT NULL CONSTRAINT DF_CleaningJobs_Proc DEFAULT 0,
+    CorrectedRecords INT NOT NULL CONSTRAINT DF_CleaningJobs_Corr DEFAULT 0,
+    RejectedRecords INT NOT NULL CONSTRAINT DF_CleaningJobs_Rej DEFAULT 0,
+    ReviewRequiredRecords INT NOT NULL CONSTRAINT DF_CleaningJobs_Rev DEFAULT 0,
+    DuplicateRecords INT NOT NULL CONSTRAINT DF_CleaningJobs_Dup DEFAULT 0,
+    OriginalQualityScore DECIMAL(5,2) NULL,
+    FinalQualityScore DECIMAL(5,2) NULL,
+    ConfigJson NVARCHAR(MAX) NULL,
+    ErrorMessage NVARCHAR(MAX) NULL,
+    CreatedBy NVARCHAR(100) NULL,
+    StartedAt DATETIME2 NULL,
+    CompletedAt DATETIME2 NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_CleaningJobs_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_CleaningJobs_Exec FOREIGN KEY (ExecutionId) REFERENCES dbo.AgentExecutions(ExecutionId),
+    CONSTRAINT FK_CleaningJobs_DS FOREIGN KEY (DataSourceId) REFERENCES dbo.DataSourceMaster(DataSourceId),
+    CONSTRAINT FK_CleaningJobs_Tpl FOREIGN KEY (TemplateId) REFERENCES dbo.CleaningTemplates(TemplateId)
+);
+CREATE INDEX IX_CleaningJobs_Status_Created ON dbo.CleaningJobs(Status, CreatedAt DESC);
+
+CREATE TABLE dbo.CleaningJobColumns (
+    ColumnId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_CleaningJobColumns PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    JobId UNIQUEIDENTIFIER NOT NULL,
+    ColumnName NVARCHAR(150) NOT NULL,
+    TargetColumnName NVARCHAR(150) NULL,
+    DetectedType NVARCHAR(50) NULL,
+    SemanticRole NVARCHAR(80) NULL,
+    IsSelected BIT NOT NULL CONSTRAINT DF_JobCols_Selected DEFAULT 1,
+    CONSTRAINT FK_JobCols_Job FOREIGN KEY (JobId) REFERENCES dbo.CleaningJobs(JobId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.DataProfilingResults (
+    ProfilingId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_DataProfilingResults PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    JobId UNIQUEIDENTIFIER NOT NULL,
+    SummaryJson NVARCHAR(MAX) NOT NULL,
+    ColumnProfilesJson NVARCHAR(MAX) NOT NULL,
+    LanguageDistributionJson NVARCHAR(MAX) NULL,
+    AnomaliesJson NVARCHAR(MAX) NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_Profiling_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_Profiling_Job FOREIGN KEY (JobId) REFERENCES dbo.CleaningJobs(JobId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.ValidationRules (
+    RuleId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ValidationRules PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    RuleName NVARCHAR(150) NOT NULL,
+    RuleGroup NVARCHAR(100) NOT NULL CONSTRAINT DF_Rules_Group DEFAULT 'General',
+    Domain NVARCHAR(80) NOT NULL CONSTRAINT DF_Rules_Domain DEFAULT 'General',
+    TargetColumn NVARCHAR(150) NULL,
+    RuleType NVARCHAR(60) NOT NULL,
+    Severity NVARCHAR(30) NOT NULL,
+    Action NVARCHAR(50) NOT NULL,
+    RuleConfigJson NVARCHAR(MAX) NOT NULL,
+    CurrentVersion INT NOT NULL CONSTRAINT DF_Rules_Version DEFAULT 1,
+    IsActive BIT NOT NULL CONSTRAINT DF_Rules_Active DEFAULT 1,
+    CreatedBy NVARCHAR(100) NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_Rules_CreatedAt DEFAULT SYSUTCDATETIME(),
+    UpdatedAt DATETIME2 NOT NULL CONSTRAINT DF_Rules_UpdatedAt DEFAULT SYSUTCDATETIME()
+);
+
+CREATE TABLE dbo.ValidationRuleVersions (
+    RuleVersionId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ValidationRuleVersions PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    RuleId UNIQUEIDENTIFIER NOT NULL,
+    VersionNumber INT NOT NULL,
+    RuleConfigJson NVARCHAR(MAX) NOT NULL,
+    ChangedBy NVARCHAR(100) NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_RuleVer_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_RuleVer_Rule FOREIGN KEY (RuleId) REFERENCES dbo.ValidationRules(RuleId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.CleaningResults (
+    ResultId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_CleaningResults PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    JobId UNIQUEIDENTIFIER NOT NULL,
+    RowIndex INT NOT NULL,
+    OriginalRowJson NVARCHAR(MAX) NOT NULL,
+    CleanedRowJson NVARCHAR(MAX) NOT NULL,
+    ChangesJson NVARCHAR(MAX) NULL,
+    RecordStatus NVARCHAR(40) NOT NULL,
+    RecordQualityScore DECIMAL(5,2) NOT NULL,
+    HasCriticalFailure BIT NOT NULL CONSTRAINT DF_CleanRes_Crit DEFAULT 0,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_CleanRes_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_CleanRes_Job FOREIGN KEY (JobId) REFERENCES dbo.CleaningJobs(JobId) ON DELETE CASCADE
+);
+CREATE INDEX IX_CleaningResults_Job_Row ON dbo.CleaningResults(JobId, RowIndex);
+
+CREATE TABLE dbo.ValidationResults (
+    ValidationResultId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ValidationResults PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    JobId UNIQUEIDENTIFIER NOT NULL,
+    RowIndex INT NOT NULL,
+    RuleId UNIQUEIDENTIFIER NULL,
+    ColumnName NVARCHAR(150) NULL,
+    Severity NVARCHAR(30) NOT NULL,
+    ActionTaken NVARCHAR(50) NOT NULL,
+    Message NVARCHAR(500) NOT NULL,
+    OriginalValue NVARCHAR(MAX) NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_ValRes_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_ValRes_Job FOREIGN KEY (JobId) REFERENCES dbo.CleaningJobs(JobId) ON DELETE CASCADE
+);
+CREATE INDEX IX_ValidationResults_Job ON dbo.ValidationResults(JobId, Severity);
+
+CREATE TABLE dbo.DataQualityMetrics (
+    MetricId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_DataQualityMetrics PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    JobId UNIQUEIDENTIFIER NOT NULL,
+    CompletenessScore DECIMAL(5,2) NOT NULL,
+    ValidityScore DECIMAL(5,2) NOT NULL,
+    ConsistencyScore DECIMAL(5,2) NOT NULL,
+    UniquenessScore DECIMAL(5,2) NOT NULL,
+    LanguageFormatScore DECIMAL(5,2) NOT NULL,
+    OverallOriginalScore DECIMAL(5,2) NOT NULL,
+    OverallFinalScore DECIMAL(5,2) NOT NULL,
+    ColumnMetricsJson NVARCHAR(MAX) NULL,
+    PassedThreshold BIT NOT NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_DQMetrics_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_DQMetrics_Job FOREIGN KEY (JobId) REFERENCES dbo.CleaningJobs(JobId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.DataReviewQueue (
+    ReviewId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_DataReviewQueue PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    JobId UNIQUEIDENTIFIER NOT NULL,
+    RowIndex INT NOT NULL,
+    ColumnName NVARCHAR(150) NOT NULL,
+    OriginalValue NVARCHAR(MAX) NULL,
+    SuggestedValue NVARCHAR(MAX) NULL,
+    ApprovedValue NVARCHAR(MAX) NULL,
+    IssueCategory NVARCHAR(100) NOT NULL,
+    CorrectionType NVARCHAR(80) NOT NULL,
+    Explanation NVARCHAR(1000) NULL,
+    ConfidenceEstimate DECIMAL(5,4) NULL,
+    ValidationStatus NVARCHAR(40) NOT NULL,
+    HasCriticalFailure BIT NOT NULL CONSTRAINT DF_Review_Crit DEFAULT 0,
+    ReviewStatus NVARCHAR(40) NOT NULL CONSTRAINT DF_Review_Status DEFAULT 'Pending',
+    ModelProvider NVARCHAR(80) NULL,
+    ModelIdentifier NVARCHAR(120) NULL,
+    ReviewedBy NVARCHAR(100) NULL,
+    ReviewedAt DATETIME2 NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_Review_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_Review_Job FOREIGN KEY (JobId) REFERENCES dbo.CleaningJobs(JobId) ON DELETE CASCADE
+);
+CREATE INDEX IX_DataReviewQueue_Status ON dbo.DataReviewQueue(ReviewStatus, JobId);
+
+CREATE TABLE dbo.DuplicateGroups (
+    GroupId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_DuplicateGroups PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    JobId UNIQUEIDENTIFIER NOT NULL,
+    MatchType NVARCHAR(50) NOT NULL,
+    SimilarityScore DECIMAL(5,2) NOT NULL,
+    MatchKeysJson NVARCHAR(MAX) NULL,
+    ResolutionStatus NVARCHAR(40) NOT NULL CONSTRAINT DF_DupGroups_Status DEFAULT 'Pending',
+    ResolvedBy NVARCHAR(100) NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_DupGroups_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_DupGroups_Job FOREIGN KEY (JobId) REFERENCES dbo.CleaningJobs(JobId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.DuplicateGroupRecords (
+    RecordLinkId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_DuplicateGroupRecords PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    GroupId UNIQUEIDENTIFIER NOT NULL,
+    RowIndex INT NOT NULL,
+    IsPrimary BIT NOT NULL CONSTRAINT DF_DupRec_Primary DEFAULT 0,
+    RecordSnapshotJson NVARCHAR(MAX) NOT NULL,
+    CONSTRAINT FK_DupRec_Group FOREIGN KEY (GroupId) REFERENCES dbo.DuplicateGroups(GroupId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.CorrectionDictionary (
+    EntryId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_CorrectionDictionary PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    Domain NVARCHAR(80) NOT NULL CONSTRAINT DF_CorrDict_Domain DEFAULT 'General',
+    ColumnName NVARCHAR(150) NULL,
+    OriginalPattern NVARCHAR(500) NOT NULL,
+    ApprovedReplacement NVARCHAR(500) NOT NULL,
+    IsCaseSensitive BIT NOT NULL CONSTRAINT DF_CorrDict_Case DEFAULT 0,
+    ApprovedBy NVARCHAR(100) NULL,
+    UsageCount INT NOT NULL CONSTRAINT DF_CorrDict_Usage DEFAULT 0,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_CorrDict_CreatedAt DEFAULT SYSUTCDATETIME()
+);
+
+CREATE TABLE dbo.CleaningExports (
+    ExportId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_CleaningExports PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    JobId UNIQUEIDENTIFIER NOT NULL,
+    ExportType NVARCHAR(40) NOT NULL,
+    FileName NVARCHAR(300) NOT NULL,
+    FilePath NVARCHAR(600) NOT NULL,
+    RecordCount INT NOT NULL,
+    ExportedBy NVARCHAR(100) NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_Exports_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_Exports_Job FOREIGN KEY (JobId) REFERENCES dbo.CleaningJobs(JobId) ON DELETE CASCADE
+);
+
+-- 3. SCRAPER MONITORING TABLES
+CREATE TABLE dbo.ScraperMaster (
+    ScraperId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ScraperMaster PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    ScraperName NVARCHAR(150) NOT NULL CONSTRAINT UQ_ScraperMaster_Name UNIQUE,
+    Description NVARCHAR(1000) NULL,
+    Technology NVARCHAR(60) NOT NULL,
+    TargetSource NVARCHAR(500) NULL,
+    ServerName NVARCHAR(150) NOT NULL CONSTRAINT DF_Scraper_Server DEFAULT 'localhost',
+    ExecutionPath NVARCHAR(500) NULL,
+    WorkingDirectory NVARCHAR(500) NULL,
+    ExecutablePath NVARCHAR(500) NULL,
+    ApprovedArgumentsJson NVARCHAR(MAX) NULL,
+    ScheduleCron NVARCHAR(100) NULL,
+    ExpectedDurationSeconds INT NOT NULL CONSTRAINT DF_Scraper_ExpDur DEFAULT 300,
+    MonitoringIntervalSeconds INT NOT NULL CONSTRAINT DF_Scraper_MonInt DEFAULT 60,
+    LogFilePath NVARCHAR(500) NULL,
+    OutputFilePath NVARCHAR(500) NULL,
+    OutputFormat NVARCHAR(40) NULL,
+    ExpectedMinRecords INT NOT NULL CONSTRAINT DF_Scraper_MinRec DEFAULT 1,
+    ExpectedMaxRecords INT NULL,
+    DatabaseConnectionRef NVARCHAR(150) NULL,
+    DestinationTable NVARCHAR(200) NULL,
+    HeartbeatEnabled BIT NOT NULL CONSTRAINT DF_Scraper_HbEn DEFAULT 0,
+    HeartbeatTimeoutSeconds INT NOT NULL CONSTRAINT DF_Scraper_HbTimeout DEFAULT 180,
+    RetryLimit INT NOT NULL CONSTRAINT DF_Scraper_RetryLim DEFAULT 3,
+    RestartAllowed BIT NOT NULL CONSTRAINT DF_Scraper_RestartAllowed DEFAULT 0,
+    NotificationRecipientsJson NVARCHAR(MAX) NULL,
+    Owner NVARCHAR(120) NULL,
+    Priority NVARCHAR(30) NOT NULL CONSTRAINT DF_Scraper_Priority DEFAULT 'Medium',
+    CurrentStatus NVARCHAR(40) NOT NULL CONSTRAINT DF_Scraper_Status DEFAULT 'Scheduled',
+    IsActive BIT NOT NULL CONSTRAINT DF_Scraper_IsActive DEFAULT 1,
+    RowVersion INT NOT NULL CONSTRAINT DF_Scraper_RowVersion DEFAULT 1,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_Scraper_CreatedAt DEFAULT SYSUTCDATETIME(),
+    UpdatedAt DATETIME2 NOT NULL CONSTRAINT DF_Scraper_UpdatedAt DEFAULT SYSUTCDATETIME()
+);
+
+CREATE TABLE dbo.ScraperConfigurations (
+    ConfigId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ScraperConfigurations PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    ScraperId UNIQUEIDENTIFIER NOT NULL,
+    ApiEndpointUrl NVARCHAR(500) NULL,
+    ExpectedSelectorsJson NVARCHAR(MAX) NULL,
+    DynamicExcludeSelectorsJson NVARCHAR(MAX) NULL,
+    CustomErrorPatternsJson NVARCHAR(MAX) NULL,
+    RecoveryPolicyJson NVARCHAR(MAX) NULL,
+    AutoTriggerCleaning BIT NOT NULL CONSTRAINT DF_ScraperCfg_AutoClean DEFAULT 0,
+    CleaningTemplateId UNIQUEIDENTIFIER NULL,
+    UpdatedAt DATETIME2 NOT NULL CONSTRAINT DF_ScraperCfg_UpdatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_ScraperCfg_Master FOREIGN KEY (ScraperId) REFERENCES dbo.ScraperMaster(ScraperId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.ScraperExecutions (
+    ExecutionId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ScraperExecutions PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    ScraperId UNIQUEIDENTIFIER NOT NULL,
+    ProcessId INT NULL,
+    TriggerType NVARCHAR(40) NOT NULL,
+    Status NVARCHAR(40) NOT NULL,
+    ProcessedRecords INT NOT NULL CONSTRAINT DF_ScraperExec_Proc DEFAULT 0,
+    SuccessCount INT NOT NULL CONSTRAINT DF_ScraperExec_Succ DEFAULT 0,
+    FailureCount INT NOT NULL CONSTRAINT DF_ScraperExec_Fail DEFAULT 0,
+    ExitCode INT NULL,
+    ErrorCategory NVARCHAR(80) NULL,
+    ErrorSummary NVARCHAR(MAX) NULL,
+    StartedAt DATETIME2 NOT NULL CONSTRAINT DF_ScraperExec_Start DEFAULT SYSUTCDATETIME(),
+    CompletedAt DATETIME2 NULL,
+    DurationSeconds FLOAT NULL,
+    CONSTRAINT FK_ScraperExec_Master FOREIGN KEY (ScraperId) REFERENCES dbo.ScraperMaster(ScraperId) ON DELETE CASCADE
+);
+CREATE INDEX IX_ScraperExecutions_Scraper_Started ON dbo.ScraperExecutions(ScraperId, StartedAt DESC);
+
+CREATE TABLE dbo.ScraperHeartbeats (
+    HeartbeatId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ScraperHeartbeats PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    ScraperId UNIQUEIDENTIFIER NOT NULL,
+    ExecutionId UNIQUEIDENTIFIER NULL,
+    ProcessStatus NVARCHAR(40) NOT NULL,
+    ProcessedRecordCount INT NOT NULL CONSTRAINT DF_HB_Proc DEFAULT 0,
+    SuccessCount INT NOT NULL CONSTRAINT DF_HB_Succ DEFAULT 0,
+    FailureCount INT NOT NULL CONSTRAINT DF_HB_Fail DEFAULT 0,
+    CurrentStage NVARCHAR(150) NULL,
+    ErrorSummary NVARCHAR(1000) NULL,
+    ReceivedAt DATETIME2 NOT NULL CONSTRAINT DF_HB_ReceivedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_HB_Scraper FOREIGN KEY (ScraperId) REFERENCES dbo.ScraperMaster(ScraperId) ON DELETE CASCADE
+);
+CREATE INDEX IX_ScraperHeartbeats_Scraper_Time ON dbo.ScraperHeartbeats(ScraperId, ReceivedAt DESC);
+
+CREATE TABLE dbo.ScraperHealthMetrics (
+    MetricId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ScraperHealthMetrics PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    ScraperId UNIQUEIDENTIFIER NOT NULL,
+    ExecutionId UNIQUEIDENTIFIER NULL,
+    CpuPercent FLOAT NULL,
+    MemoryMb FLOAT NULL,
+    ApiResponseTimeMs INT NULL,
+    ApiStatusCode INT NULL,
+    HealthScore DECIMAL(5,2) NOT NULL,
+    StatusSnapshot NVARCHAR(40) NOT NULL,
+    RecordedAt DATETIME2 NOT NULL CONSTRAINT DF_HealthMetric_At DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_HealthMetric_Scraper FOREIGN KEY (ScraperId) REFERENCES dbo.ScraperMaster(ScraperId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.ScraperLogs (
+    LogId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ScraperLogs PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    ScraperId UNIQUEIDENTIFIER NOT NULL,
+    ExecutionId UNIQUEIDENTIFIER NULL,
+    LogLevel NVARCHAR(20) NOT NULL,
+    Message NVARCHAR(MAX) NOT NULL,
+    ErrorCategory NVARCHAR(80) NULL,
+    LoggedAt DATETIME2 NOT NULL CONSTRAINT DF_ScraperLogs_At DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_ScraperLogs_Scraper FOREIGN KEY (ScraperId) REFERENCES dbo.ScraperMaster(ScraperId) ON DELETE CASCADE
+);
+CREATE INDEX IX_ScraperLogs_Scraper_Time ON dbo.ScraperLogs(ScraperId, LoggedAt DESC);
+
+CREATE TABLE dbo.ScraperOutputMetrics (
+    OutputMetricId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ScraperOutputMetrics PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    ScraperId UNIQUEIDENTIFIER NOT NULL,
+    ExecutionId UNIQUEIDENTIFIER NULL,
+    FilePath NVARCHAR(600) NULL,
+    FileSizeBytes BIGINT NULL,
+    RecordCount INT NULL,
+    SchemaHash NVARCHAR(128) NULL,
+    IsFresh BIT NOT NULL CONSTRAINT DF_OutputMetric_Fresh DEFAULT 1,
+    IsValid BIT NOT NULL CONSTRAINT DF_OutputMetric_Valid DEFAULT 1,
+    CheckedAt DATETIME2 NOT NULL CONSTRAINT DF_OutputMetric_At DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_OutputMetric_Scraper FOREIGN KEY (ScraperId) REFERENCES dbo.ScraperMaster(ScraperId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.ScraperIncidents (
+    IncidentId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ScraperIncidents PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    ScraperId UNIQUEIDENTIFIER NOT NULL,
+    ExecutionId UNIQUEIDENTIFIER NULL,
+    Fingerprint NVARCHAR(128) NOT NULL,
+    Title NVARCHAR(250) NOT NULL,
+    Description NVARCHAR(MAX) NOT NULL,
+    ErrorCategory NVARCHAR(80) NOT NULL,
+    Severity NVARCHAR(30) NOT NULL,
+    Status NVARCHAR(40) NOT NULL CONSTRAINT DF_Incidents_Status DEFAULT 'Open',
+    OccurrenceCount INT NOT NULL CONSTRAINT DF_Incidents_Count DEFAULT 1,
+    SupportingEvidenceJson NVARCHAR(MAX) NULL,
+    AiAnalysisJson NVARCHAR(MAX) NULL,
+    AssignedOwner NVARCHAR(120) NULL,
+    RecoveryAttempts INT NOT NULL CONSTRAINT DF_Incidents_Recov DEFAULT 0,
+    ResolutionNotes NVARCHAR(MAX) NULL,
+    FirstOccurrenceAt DATETIME2 NOT NULL CONSTRAINT DF_Incidents_First DEFAULT SYSUTCDATETIME(),
+    LastOccurrenceAt DATETIME2 NOT NULL CONSTRAINT DF_Incidents_Last DEFAULT SYSUTCDATETIME(),
+    DetectedAt DATETIME2 NOT NULL CONSTRAINT DF_Incidents_Detected DEFAULT SYSUTCDATETIME(),
+    ResolvedAt DATETIME2 NULL,
+    CONSTRAINT FK_Incidents_Scraper FOREIGN KEY (ScraperId) REFERENCES dbo.ScraperMaster(ScraperId) ON DELETE CASCADE
+);
+CREATE INDEX IX_ScraperIncidents_Fingerprint_Status ON dbo.ScraperIncidents(Fingerprint, Status);
+
+CREATE TABLE dbo.IncidentOccurrences (
+    OccurrenceId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_IncidentOccurrences PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    IncidentId UNIQUEIDENTIFIER NOT NULL,
+    ExecutionId UNIQUEIDENTIFIER NULL,
+    EvidenceExcerpt NVARCHAR(MAX) NULL,
+    OccurredAt DATETIME2 NOT NULL CONSTRAINT DF_IncOcc_At DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_IncOcc_Incident FOREIGN KEY (IncidentId) REFERENCES dbo.ScraperIncidents(IncidentId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.ScraperRecoveryAttempts (
+    AttemptId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ScraperRecoveryAttempts PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    ScraperId UNIQUEIDENTIFIER NOT NULL,
+    IncidentId UNIQUEIDENTIFIER NULL,
+    ExecutionId UNIQUEIDENTIFIER NULL,
+    PolicyAction NVARCHAR(60) NOT NULL,
+    AttemptNumber INT NOT NULL,
+    DelaySeconds FLOAT NOT NULL,
+    Outcome NVARCHAR(40) NOT NULL,
+    Notes NVARCHAR(1000) NULL,
+    AttemptedAt DATETIME2 NOT NULL CONSTRAINT DF_Recov_At DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT FK_Recov_Scraper FOREIGN KEY (ScraperId) REFERENCES dbo.ScraperMaster(ScraperId) ON DELETE CASCADE
+);
+
+CREATE TABLE dbo.ScraperSchedules (
+    ScraperScheduleId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_ScraperSchedules PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    ScraperId UNIQUEIDENTIFIER NOT NULL,
+    CronExpression NVARCHAR(100) NOT NULL,
+    Timezone NVARCHAR(60) NOT NULL CONSTRAINT DF_ScraperSched_Tz DEFAULT 'Asia/Kolkata',
+    WindowStartTime NVARCHAR(10) NULL,
+    WindowEndTime NVARCHAR(10) NULL,
+    IsActive BIT NOT NULL CONSTRAINT DF_ScraperSched_Active DEFAULT 1,
+    CONSTRAINT FK_ScraperSched_Scraper FOREIGN KEY (ScraperId) REFERENCES dbo.ScraperMaster(ScraperId) ON DELETE CASCADE
+);
+
+-- 4. AI & AUTOMATION TABLES
+CREATE TABLE dbo.AIProviderConfigurations (
+    ProviderConfigId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_AIProviderConfigs PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    ProviderName NVARCHAR(60) NOT NULL,
+    DisplayName NVARCHAR(120) NOT NULL,
+    BaseUrl NVARCHAR(500) NULL,
+    ModelIdentifier NVARCHAR(150) NOT NULL,
+    ApiKeyEncrypted NVARCHAR(MAX) NULL,
+    IsDefault BIT NOT NULL CONSTRAINT DF_AIProv_Default DEFAULT 0,
+    IsEnabled BIT NOT NULL CONSTRAINT DF_AIProv_Enabled DEFAULT 1,
+    TimeoutSeconds INT NOT NULL CONSTRAINT DF_AIProv_Timeout DEFAULT 30,
+    MaxRetries INT NOT NULL CONSTRAINT DF_AIProv_Retries DEFAULT 2,
+    DailyCostLimitUsd DECIMAL(12,4) NOT NULL CONSTRAINT DF_AIProv_DailyLim DEFAULT 25.00,
+    MonthlyCostLimitUsd DECIMAL(12,4) NOT NULL CONSTRAINT DF_AIProv_MonthLim DEFAULT 500.00,
+    Priority INT NOT NULL CONSTRAINT DF_AIProv_Priority DEFAULT 1,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_AIProv_CreatedAt DEFAULT SYSUTCDATETIME(),
+    UpdatedAt DATETIME2 NOT NULL CONSTRAINT DF_AIProv_UpdatedAt DEFAULT SYSUTCDATETIME()
+);
+
+CREATE TABLE dbo.AIExecutionLogs (
+    AiLogId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_AIExecutionLogs PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    AgentId NVARCHAR(80) NOT NULL,
+    ExecutionId UNIQUEIDENTIFIER NULL,
+    ProviderName NVARCHAR(60) NOT NULL,
+    ModelIdentifier NVARCHAR(150) NOT NULL,
+    TaskType NVARCHAR(80) NOT NULL,
+    PromptTokens INT NOT NULL CONSTRAINT DF_AILog_PTok DEFAULT 0,
+    CompletionTokens INT NOT NULL CONSTRAINT DF_AILog_CTok DEFAULT 0,
+    EstimatedCostUsd DECIMAL(12,6) NOT NULL CONSTRAINT DF_AILog_Cost DEFAULT 0,
+    CacheHit BIT NOT NULL CONSTRAINT DF_AILog_CacheHit DEFAULT 0,
+    Status NVARCHAR(40) NOT NULL,
+    LatencyMs INT NULL,
+    ErrorMessage NVARCHAR(1000) NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_AILog_CreatedAt DEFAULT SYSUTCDATETIME()
+);
+
+CREATE TABLE dbo.AIUsageMetrics (
+    UsageMetricId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_AIUsageMetrics PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    UsageDate DATE NOT NULL,
+    ProviderName NVARCHAR(60) NOT NULL,
+    RequestCount INT NOT NULL CONSTRAINT DF_AIUsage_Req DEFAULT 0,
+    CacheHitCount INT NOT NULL CONSTRAINT DF_AIUsage_Cache DEFAULT 0,
+    TotalTokens INT NOT NULL CONSTRAINT DF_AIUsage_Tok DEFAULT 0,
+    EstimatedCostUsd DECIMAL(12,6) NOT NULL CONSTRAINT DF_AIUsage_Cost DEFAULT 0,
+    CONSTRAINT UQ_AIUsage_Date_Provider UNIQUE (UsageDate, ProviderName)
+);
+
+CREATE TABLE dbo.AIResponseCache (
+    CacheKey NVARCHAR(128) NOT NULL CONSTRAINT PK_AIResponseCache PRIMARY KEY,
+    ProviderName NVARCHAR(60) NOT NULL,
+    ModelIdentifier NVARCHAR(150) NOT NULL,
+    PolicyVersion NVARCHAR(40) NOT NULL,
+    ResponseJson NVARCHAR(MAX) NOT NULL,
+    HitCount INT NOT NULL CONSTRAINT DF_AICache_Hits DEFAULT 1,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_AICache_CreatedAt DEFAULT SYSUTCDATETIME(),
+    ExpiresAt DATETIME2 NULL
+);
+
+CREATE TABLE dbo.WorkflowConfigurations (
+    WorkflowId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_WorkflowConfigurations PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    WorkflowName NVARCHAR(150) NOT NULL,
+    N8nWorkflowId NVARCHAR(100) NULL,
+    TriggerType NVARCHAR(50) NOT NULL,
+    WebhookPath NVARCHAR(300) NULL,
+    ConfigJson NVARCHAR(MAX) NULL,
+    IsActive BIT NOT NULL CONSTRAINT DF_Workflow_Active DEFAULT 1,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_Workflow_CreatedAt DEFAULT SYSUTCDATETIME()
+);
+
+CREATE TABLE dbo.WorkflowExecutions (
+    WorkflowExecutionId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_WorkflowExecutions PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    WorkflowId UNIQUEIDENTIFIER NULL,
+    WorkflowName NVARCHAR(150) NOT NULL,
+    CorrelationId NVARCHAR(100) NOT NULL,
+    Status NVARCHAR(40) NOT NULL,
+    PayloadJson NVARCHAR(MAX) NULL,
+    ResponseJson NVARCHAR(MAX) NULL,
+    ExecutedAt DATETIME2 NOT NULL CONSTRAINT DF_WFExec_At DEFAULT SYSUTCDATETIME()
+);
+
+CREATE TABLE dbo.WebhookEvents (
+    WebhookEventId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_WebhookEvents PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    EventType NVARCHAR(100) NOT NULL,
+    Source NVARCHAR(100) NOT NULL,
+    IdempotencyKey NVARCHAR(160) NULL,
+    PayloadJson NVARCHAR(MAX) NOT NULL,
+    Status NVARCHAR(40) NOT NULL,
+    ReceivedAt DATETIME2 NOT NULL CONSTRAINT DF_Webhook_At DEFAULT SYSUTCDATETIME()
+);
+
+CREATE TABLE dbo.EventOutbox (
+    OutboxId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_EventOutbox PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    EventType NVARCHAR(100) NOT NULL,
+    AggregateType NVARCHAR(80) NOT NULL,
+    AggregateId NVARCHAR(120) NOT NULL,
+    IdempotencyKey NVARCHAR(160) NOT NULL CONSTRAINT UQ_Outbox_Idem UNIQUE,
+    PayloadJson NVARCHAR(MAX) NOT NULL,
+    Status NVARCHAR(40) NOT NULL CONSTRAINT DF_Outbox_Status DEFAULT 'Pending',
+    RetryCount INT NOT NULL CONSTRAINT DF_Outbox_Retries DEFAULT 0,
+    LastError NVARCHAR(1000) NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_Outbox_CreatedAt DEFAULT SYSUTCDATETIME(),
+    DispatchedAt DATETIME2 NULL
+);
+CREATE INDEX IX_EventOutbox_Status ON dbo.EventOutbox(Status, CreatedAt);
+
+-- 5. NOTIFICATION & AUDIT TABLES
+CREATE TABLE dbo.NotificationTemplates (
+    TemplateId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_NotificationTemplates PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    TemplateCode NVARCHAR(100) NOT NULL CONSTRAINT UQ_NotifTpl_Code UNIQUE,
+    EventType NVARCHAR(80) NOT NULL,
+    Channel NVARCHAR(40) NOT NULL,
+    SubjectTemplate NVARCHAR(300) NOT NULL,
+    BodyTemplate NVARCHAR(MAX) NOT NULL,
+    IsActive BIT NOT NULL CONSTRAINT DF_NotifTpl_Active DEFAULT 1
+);
+
+CREATE TABLE dbo.NotificationConfigurations (
+    NotificationConfigId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_NotificationConfigurations PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    Channel NVARCHAR(40) NOT NULL,
+    Name NVARCHAR(150) NOT NULL,
+    MinSeverity NVARCHAR(30) NOT NULL CONSTRAINT DF_NotifCfg_Sev DEFAULT 'Medium',
+    CooldownMinutes INT NOT NULL CONSTRAINT DF_NotifCfg_Cooldown DEFAULT 15,
+    RecipientsJson NVARCHAR(MAX) NOT NULL,
+    EndpointEncrypted NVARCHAR(MAX) NULL,
+    IsEnabled BIT NOT NULL CONSTRAINT DF_NotifCfg_Enabled DEFAULT 1,
+    UpdatedAt DATETIME2 NOT NULL CONSTRAINT DF_NotifCfg_UpdatedAt DEFAULT SYSUTCDATETIME()
+);
+
+CREATE TABLE dbo.NotificationHistory (
+    NotificationId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_NotificationHistory PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    EventType NVARCHAR(80) NOT NULL,
+    Channel NVARCHAR(40) NOT NULL,
+    Severity NVARCHAR(30) NOT NULL,
+    Recipient NVARCHAR(300) NOT NULL,
+    Subject NVARCHAR(300) NOT NULL,
+    MessageBody NVARCHAR(MAX) NOT NULL,
+    DeliveryStatus NVARCHAR(40) NOT NULL,
+    ErrorMessage NVARCHAR(1000) NULL,
+    DeduplicationKey NVARCHAR(160) NULL,
+    SentAt DATETIME2 NOT NULL CONSTRAINT DF_NotifHist_At DEFAULT SYSUTCDATETIME()
+);
+CREATE INDEX IX_NotificationHistory_Dedup ON dbo.NotificationHistory(DeduplicationKey, SentAt DESC);
+
+CREATE TABLE dbo.AuditLogs (
+    AuditId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_AuditLogs PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    UserId NVARCHAR(100) NULL,
+    Username NVARCHAR(100) NULL,
+    Action NVARCHAR(120) NOT NULL,
+    ResourceType NVARCHAR(80) NOT NULL,
+    ResourceId NVARCHAR(120) NULL,
+    CorrelationId NVARCHAR(100) NULL,
+    IpAddress NVARCHAR(64) NULL,
+    DetailsJson NVARCHAR(MAX) NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_AuditLogs_CreatedAt DEFAULT SYSUTCDATETIME()
+);
+CREATE INDEX IX_AuditLogs_Created ON dbo.AuditLogs(CreatedAt DESC, Action);
+
+CREATE TABLE dbo.SystemHealthLogs (
+    HealthLogId UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_SystemHealthLogs PRIMARY KEY DEFAULT NEWSEQUENTIALID(),
+    Component NVARCHAR(80) NOT NULL,
+    Status NVARCHAR(40) NOT NULL,
+    CpuPercent FLOAT NULL,
+    MemoryPercent FLOAT NULL,
+    DiskPercent FLOAT NULL,
+    DetailsJson NVARCHAR(MAX) NULL,
+    RecordedAt DATETIME2 NOT NULL CONSTRAINT DF_SysHealth_At DEFAULT SYSUTCDATETIME()
+);
+GO
